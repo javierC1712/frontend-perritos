@@ -1,9 +1,10 @@
-name: Frontend CI/CD
+name: CI/CD Tienda Perritos - Frontend
 
 on:
   push:
     branches: [ "main" ]
-
+    paths:
+      - "frontend/**"
 
 jobs:
   build-push-deploy-frontend:
@@ -26,13 +27,23 @@ jobs:
 
     - name: Build imagen Frontend y push a ECR
       run: |
+        cd frontend
         docker build -t tienda-frontend .
         docker tag tienda-frontend:latest ${{ secrets.ECR_REPO_URL_FRONTEND }}:latest
         docker push ${{ secrets.ECR_REPO_URL_FRONTEND }}:latest
 
-    - name: Desplegar Frontend en ECS
+    - name: Desplegar Frontend vía SSM
       run: |
-        aws ecs update-service \
-          --cluster tienda-de-perritos-devops \ # Aqui va el nombre real de tu cluster
-          --service frontend-service \ # Aqui va el nombre real de tu service segun el repositorio
-          --force-new-deployment
+        aws ssm send-command \
+          --instance-ids ${{ secrets.EC2_FRONTEND_INSTANCE_ID }} \
+          --document-name "AWS-RunShellScript" \
+          --comment "Actualizar tienda-frontend desde ECR" \
+          --parameters '{"commands":[
+            "set -e",
+            "aws ecr get-login-password --region '${{ secrets.AWS_REGION }}' | docker login --username AWS --password-stdin ${{ secrets.ECR_REGISTRY }}",
+            "docker pull ${{ secrets.ECR_REPO_URL_FRONTEND }}:latest",
+            "docker stop tienda-frontend || true",
+            "docker rm tienda-frontend || true",
+            "docker run -d --name tienda-frontend -p 80:80 ${{ secrets.ECR_REPO_URL_FRONTEND }}:latest"
+          ]}' \
+          --output text
